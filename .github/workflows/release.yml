@@ -1,9 +1,7 @@
 name: Build and Release
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,6 +17,14 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Install additional modules
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/azerothcore/mod-transmog.git azerothcore-wotlk/modules/mod-transmog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git clone --depth 1 https://github.com/azerothcore/mod-autobalance.git azerothcore-wotlk/modules/mod-autobalance
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
@@ -88,7 +94,7 @@ jobs:
         id: get_version
         shell: pwsh
         run: |
-          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          $ver = "0.3.5-custom"
           Write-Host "Release version: $ver"
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "PACKAGE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
@@ -109,61 +115,24 @@ jobs:
         run: |
           cmake --build build --config Release --parallel
 
+      - name: Copy Transmog SQL files
+        shell: pwsh
+        run: |
+          cmake -E copy_directory "azerothcore-wotlk/modules/mod-transmog/data/sql" "dist/src/modules/mod-transmog/data/sql"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Create Portable Zip Package
         shell: pwsh
         run: |
           cmake --build build --target package_zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Generate Release Notes
-        shell: pwsh
-        run: |
-          $ver = "${{ steps.get_version.outputs.version }}"
-          $acoreSha = (git -C azerothcore-wotlk rev-parse HEAD).Trim()
-          $acoreShort = $acoreSha.Substring(0, 8)
-          $acoreDate = (git -C azerothcore-wotlk log -1 --format=%cs).Trim()
-
-          $modSha = (git -C mod-playerbots rev-parse HEAD).Trim()
-          $modShort = $modSha.Substring(0, 8)
-          $modDate = (git -C mod-playerbots log -1 --format=%cs).Trim()
-
-          $bt           = '`'
-          $bt3          = '```'
-
-          $lines = [System.Collections.Generic.List[string]]::new()
-          $lines.Add("Turnkey Windows portable distribution for AzerothCore WotLK (3.3.5a) and mod-playerbots with an automated startup orchestrator and client data downloader.")
-          $lines.Add("")
-          $lines.Add("### Upstream Versions")
-          $lines.Add("- **azerothcore-wotlk**: [$bt$acoreShort$bt](https://github.com/mod-playerbots/azerothcore-wotlk/commit/$acoreSha) (${bt}Playerbot${bt} branch, $acoreDate)")
-          $lines.Add("- **mod-playerbots**: [$bt$modShort$bt](https://github.com/mod-playerbots/mod-playerbots/commit/$modSha) (${bt}master${bt} branch, $modDate)")
-          $lines.Add("")
-          $lines.Add("### Quick Start")
-          $lines.Add("1. Download and extract **${bt}mod-playerbots-portable-$ver.zip${bt}** from the Assets below.")
-          $lines.Add("2. Run **${bt}startup.exe${bt}** (on first run, required client data and database will be initialized automatically).")
-          $lines.Add("3. Set realmlist to ${bt}set realmlist 127.0.0.1${bt} and create an account via the server console:")
-          $lines.Add("   ${bt3}text")
-          $lines.Add("   account create <username> <password>")
-          $lines.Add("   account set gmlevel <username> 3 -1")
-          $lines.Add("   ${bt3}")
-
-          $notes = $lines -join "`n"
-          [System.IO.File]::WriteAllText("release_notes.md", $notes, [System.Text.UTF8Encoding]::new($false))
-          Write-Host "Generated release notes:"
-          Write-Host $notes
-
-          Write-Host ""
-          Write-Host "=== Artifact SHA-256 Checksums ==="
-          Get-ChildItem -Path output -File | ForEach-Object {
-              $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
-              Write-Host "$hash  $($_.Name)"
-          }
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+      - name: Upload Portable Package
+        uses: actions/upload-artifact@v7
         with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          body_path: release_notes.md
-          prerelease: false
-          draft: false
-          files: |
-            output/*.zip
+          path: output/mod-playerbots-portable-0.3.5-custom.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+  
